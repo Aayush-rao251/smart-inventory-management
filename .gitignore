@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# SQLite databases & local data (never commit DB files or private data)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+data/
+
+# Streamlit secrets & local config
+.streamlit/secrets.toml
+
+# Exports & logs
+*.csv
+*.log
+.DS_Store
+Thumbs.db
