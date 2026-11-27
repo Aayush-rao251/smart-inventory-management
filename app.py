@@ -1,4 +1,4 @@
-"""Main Streamlit entrypoint for the Smart Inventory Management System."""
+"""Main Streamlit entrypoint for INVENTORY PRO (Smart Inventory Management System)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,20 @@ from src.ui.inventory_page import render_inventory_page
 from src.ui.sales_page import render_sales_page
 from src.ui.styles import inject_custom_styles
 
+_NAV_OPTIONS = [
+    "Dashboard",
+    "Inventory Management",
+    "Sales & Reports",
+    "Alerts & Reorder",
+]
+
+_NAV_DISPLAY = {
+    "Dashboard": "◫   Dashboard",
+    "Inventory Management": "◰   Inventory",
+    "Sales & Reports": "◈   Sales & Reports",
+    "Alerts & Reorder": "◬   Alerts & Reorder",
+}
+
 
 def _bootstrap_database() -> None:
     """Initialize SQLite schema and auto-seed demo data only on brand-new DB creation."""
@@ -26,8 +40,8 @@ def _bootstrap_database() -> None:
 
 def main() -> None:
     st.set_page_config(
-        page_title="Smart Inventory Management",
-        page_icon="🛒",
+        page_title="INVENTORY PRO · Smart Inventory Management",
+        page_icon="◈",
         layout="wide",
         initial_sidebar_state="expanded",
     )
@@ -35,30 +49,80 @@ def main() -> None:
     _bootstrap_database()
 
     with st.sidebar:
-        st.title("Smart Inventory")
-        st.caption("Small Retail Shop Management")
-
-        page = st.radio(
-            "Navigation",
-            options=[
-                "Dashboard",
-                "Inventory Management",
-                "Sales & Reports",
-                "Alerts & Reorder",
-            ],
-            key="nav_page",
+        st.markdown(
+            """
+            <div class="sidebar-brand">
+                <div class="sidebar-logo">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                         stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M16.5 9.4 7.55 4.24"/>
+                        <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+                        <polyline points="3.29 7 12 12 20.71 7"/>
+                        <line x1="12" y1="22" x2="12" y2="12"/>
+                    </svg>
+                </div>
+                <div>
+                    <div class="sidebar-brand-title">INVENTORY PRO</div>
+                    <div class="sidebar-brand-sub">Smart Inventory Management</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
 
-        st.divider()
-        alerts = get_inventory_alerts()
-        st.markdown("**Live Alert Summary**")
-        st.write(f"- Low / Out of Stock: **{len(alerts['low_stock'])}**")
-        st.write(f"- Expired: **{len(alerts['expired'])}**")
-        st.write(f"- Expiring <= 7 days: **{len(alerts['expiring_7_days'])}**")
-        st.write(f"- Expiring <= 30 days: **{len(alerts['expiring_30_days'])}**")
+        st.markdown('<div class="sidebar-section-label">Workspace</div>', unsafe_allow_html=True)
+        page = st.radio(
+            "Navigation",
+            options=_NAV_OPTIONS,
+            format_func=lambda opt: _NAV_DISPLAY.get(opt, opt),
+            key="nav_page",
+            label_visibility="collapsed",
+        )
 
-        st.divider()
-        st.markdown("**Sample Data & Reset**")
+        st.markdown('<div class="sidebar-section-label" style="margin-top:1.1rem;">Live Alerts</div>', unsafe_allow_html=True)
+        alerts = get_inventory_alerts()
+        low_count = len(alerts["low_stock"])
+        exp_count = len(alerts["expired"])
+        exp7_count = len(alerts["expiring_7_days"])
+        exp30_count = len(alerts["expiring_30_days"])
+
+        st.markdown(
+            f"""
+            <div class="sidebar-alert-card">
+                <div class="sidebar-alert-row">
+                    <span class="sidebar-alert-left">
+                        <span class="status-dot {'dot-warning' if low_count else 'dot-emerald'}"></span>
+                        Low / Out of Stock
+                    </span>
+                    <span class="sidebar-alert-count">{low_count}</span>
+                </div>
+                <div class="sidebar-alert-row">
+                    <span class="sidebar-alert-left">
+                        <span class="status-dot {'dot-danger' if exp_count else 'dot-emerald'}"></span>
+                        Expired
+                    </span>
+                    <span class="sidebar-alert-count">{exp_count}</span>
+                </div>
+                <div class="sidebar-alert-row">
+                    <span class="sidebar-alert-left">
+                        <span class="status-dot {'dot-warning' if exp7_count else 'dot-emerald'}"></span>
+                        Expiring &le; 7d
+                    </span>
+                    <span class="sidebar-alert-count">{exp7_count}</span>
+                </div>
+                <div class="sidebar-alert-row">
+                    <span class="sidebar-alert-left">
+                        <span class="status-dot dot-emerald"></span>
+                        Expiring &le; 30d
+                    </span>
+                    <span class="sidebar-alert-count">{exp30_count}</span>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        st.markdown('<div class="sidebar-section-label" style="margin-top:1.1rem;">Data Management</div>', unsafe_allow_html=True)
         if st.button("Load / Reset Sample Data", use_container_width=True):
             prod_count, sale_count = seed_sample_data(reset_existing=True)
             st.session_state["sale_cart"] = []

@@ -1,4 +1,4 @@
-"""Inventory Management page: search, filter, add, edit, delete, and CSV export."""
+"""Inventory Management page: catalog table, search, filters, CRUD forms, and CSV exports."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from datetime import date
 
 import streamlit as st
 
+from src.config import CURRENCY_SYMBOL
 from src.exceptions import InventoryAppError
 from src.services.inventory_service import (
     add_product,
@@ -15,14 +16,37 @@ from src.services.inventory_service import (
     products_to_dataframe,
     update_product,
 )
-from src.ui.styles import format_currency
+from src.ui.styles import (
+    format_currency,
+    render_kpi_card,
+    render_page_header,
+    render_section_header,
+)
 from src.validators import validate_product_input
+
+_STOCK_BADGE_MAP = {
+    "In Stock": "● In Stock",
+    "Low Stock": "▲ Low Stock",
+    "Out of Stock": "✕ Out of Stock",
+}
+
+_EXPIRY_BADGE_MAP = {
+    "Fresh": "● Fresh",
+    "No Expiry": "○ No Expiry",
+    "Expiring <= 30d": "◔ <= 30 Days",
+    "Expiring <= 7d": "▲ <= 7 Days",
+    "Expired": "✕ Expired",
+}
 
 
 def render_inventory_page() -> None:
     """Render product catalog management (CRUD, search, filters, CSV export)."""
-    st.title("Inventory Management")
-    st.caption("Search, add, update, delete, and export your retail product catalog.")
+    all_products = list_products()
+    render_page_header(
+        "Inventory Catalog",
+        "Search, monitor stock & expiry status, manage SKUs, and export catalog data.",
+        badge_label=f"{len(all_products)} SKUs",
+    )
 
     if "inventory_flash_success" in st.session_state:
         st.success(st.session_state.pop("inventory_flash_success"))
@@ -32,30 +56,31 @@ def render_inventory_page() -> None:
     )
 
     categories = get_categories()
-    all_products = list_products()
 
     with tab_catalog:
-        f1, f2, f3, f4 = st.columns([2.2, 1.2, 1.2, 1.2])
-        search_query = f1.text_input(
-            "Search products",
-            placeholder="Search by product name, category, or supplier...",
-            key="inv_search_input",
-        )
-        cat_filter = f2.selectbox(
-            "Category",
-            options=["All"] + categories,
-            key="inv_cat_filter",
-        )
-        stock_filter = f3.selectbox(
-            "Stock Status",
-            options=["All", "In Stock", "Low Stock Only", "Out of Stock", "Low or Out of Stock"],
-            key="inv_stock_filter",
-        )
-        expiry_filter = f4.selectbox(
-            "Expiry Status",
-            options=["All", "Expired", "Expiring <= 7d", "Expiring <= 30d", "Fresh", "No Expiry"],
-            key="inv_expiry_filter",
-        )
+        with st.container(border=True):
+            render_section_header("Filter & Search Catalog")
+            f1, f2, f3, f4 = st.columns([2.2, 1.2, 1.2, 1.2])
+            search_query = f1.text_input(
+                "Search products",
+                placeholder="Search by product name, category, or supplier...",
+                key="inv_search_input",
+            )
+            cat_filter = f2.selectbox(
+                "Category",
+                options=["All"] + categories,
+                key="inv_cat_filter",
+            )
+            stock_filter = f3.selectbox(
+                "Stock Status",
+                options=["All", "In Stock", "Low Stock Only", "Out of Stock", "Low or Out of Stock"],
+                key="inv_stock_filter",
+            )
+            expiry_filter = f4.selectbox(
+                "Expiry Status",
+                options=["All", "Expired", "Expiring <= 7d", "Expiring <= 30d", "Fresh", "No Expiry"],
+                key="inv_expiry_filter",
+            )
 
         filtered_products = list_products(
             search=search_query,
@@ -66,50 +91,88 @@ def render_inventory_page() -> None:
         df_filtered = products_to_dataframe(filtered_products)
         df_all = products_to_dataframe(all_products)
 
+        matching_units = int(df_filtered["Quantity"].sum()) if not df_filtered.empty else 0
+        cost_val = float(df_filtered["Stock Value (Cost)"].sum()) if not df_filtered.empty else 0.0
+        retail_val = float(df_filtered["Stock Value (Retail)"].sum()) if not df_filtered.empty else 0.0
+        low_matching = (
+            int(df_filtered["Stock Status"].isin(["Low Stock", "Out of Stock"]).sum())
+            if not df_filtered.empty
+            else 0
+        )
+
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Matching Products", len(filtered_products))
-        m2.metric(
-            "Matching Units",
-            int(df_filtered["Quantity"].sum()) if not df_filtered.empty else 0,
-        )
-        m3.metric(
-            "Cost Value (Filtered)",
-            format_currency(float(df_filtered["Stock Value (Cost)"].sum()))
-            if not df_filtered.empty
-            else format_currency(0.0),
-        )
-        m4.metric(
-            "Retail Value (Filtered)",
-            format_currency(float(df_filtered["Stock Value (Retail)"].sum()))
-            if not df_filtered.empty
-            else format_currency(0.0),
+        with m1:
+            render_kpi_card("Matching Products", f"{len(filtered_products):,}", f"Out of {len(all_products):,} total SKUs", icon="package", tone="emerald")
+        with m2:
+            render_kpi_card("Matching Units", f"{matching_units:,}", f"{low_matching} low or out-of-stock SKUs", icon="layers", tone="warning" if low_matching > 0 else "emerald")
+        with m3:
+            render_kpi_card("Cost Value (Filtered)", format_currency(cost_val), "At unit purchase price", icon="vault", tone="neutral")
+        with m4:
+            render_kpi_card("Retail Value (Filtered)", format_currency(retail_val), "At unit selling price", icon="trending", tone="emerald")
+
+        # Status badge summary bar
+        in_stock_cnt = int((df_filtered["Stock Status"] == "In Stock").sum()) if not df_filtered.empty else 0
+        low_cnt = int((df_filtered["Stock Status"] == "Low Stock").sum()) if not df_filtered.empty else 0
+        out_cnt = int((df_filtered["Stock Status"] == "Out of Stock").sum()) if not df_filtered.empty else 0
+        exp_cnt = int((df_filtered["Expiry Status"] == "Expired").sum()) if not df_filtered.empty else 0
+        soon_cnt = int((df_filtered["Expiry Status"] == "Expiring <= 7d").sum()) if not df_filtered.empty else 0
+
+        st.markdown(
+            f"""
+            <div class="badge-row">
+                <span class="saas-badge badge-emerald">In Stock: {in_stock_cnt}</span>
+                <span class="saas-badge badge-warning">Low Stock: {low_cnt}</span>
+                <span class="saas-badge badge-danger">Out of Stock: {out_cnt}</span>
+                <span class="saas-badge badge-danger">Expired: {exp_cnt}</span>
+                <span class="saas-badge badge-warning">Expiring &le; 7d: {soon_cnt}</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
 
         if df_filtered.empty:
             st.info("No products match the selected filters.")
         else:
-            st.dataframe(df_filtered, use_container_width=True, hide_index=True)
+            display_df = df_filtered.copy()
+            display_df["Stock Status"] = display_df["Stock Status"].map(lambda s: _STOCK_BADGE_MAP.get(s, s))
+            display_df["Expiry Status"] = display_df["Expiry Status"].map(lambda s: _EXPIRY_BADGE_MAP.get(s, s))
+            display_df["Expiry Date"] = display_df["Expiry Date"].replace("", "—")
+            st.dataframe(
+                display_df,
+                use_container_width=True,
+                hide_index=True,
+                column_config={
+                    "ID": st.column_config.NumberColumn(width="small"),
+                    "Purchase Price": st.column_config.NumberColumn(format=f"{CURRENCY_SYMBOL}%.2f"),
+                    "Selling Price": st.column_config.NumberColumn(format=f"{CURRENCY_SYMBOL}%.2f"),
+                    "Unit Margin": st.column_config.NumberColumn(format=f"{CURRENCY_SYMBOL}%.2f"),
+                    "Stock Value (Cost)": st.column_config.NumberColumn(format=f"{CURRENCY_SYMBOL}%.2f"),
+                    "Stock Value (Retail)": st.column_config.NumberColumn(format=f"{CURRENCY_SYMBOL}%.2f"),
+                },
+            )
 
-        exp1, exp2 = st.columns(2)
-        exp1.download_button(
-            label="Export Filtered Products (CSV)",
-            data=df_filtered.to_csv(index=False).encode("utf-8"),
-            file_name=f"products_filtered_{date.today().isoformat()}.csv",
-            mime="text/csv",
-            disabled=df_filtered.empty,
-            use_container_width=True,
-        )
-        exp2.download_button(
-            label="Export All Products (CSV)",
-            data=df_all.to_csv(index=False).encode("utf-8"),
-            file_name=f"products_all_{date.today().isoformat()}.csv",
-            mime="text/csv",
-            disabled=df_all.empty,
-            use_container_width=True,
-        )
+        with st.container(border=True):
+            render_section_header("Export Catalog", "Download filtered or complete inventory snapshots as CSV")
+            exp1, exp2 = st.columns(2)
+            exp1.download_button(
+                label="Export Filtered Products (CSV)",
+                data=df_filtered.to_csv(index=False).encode("utf-8"),
+                file_name=f"products_filtered_{date.today().isoformat()}.csv",
+                mime="text/csv",
+                disabled=df_filtered.empty,
+                use_container_width=True,
+            )
+            exp2.download_button(
+                label="Export All Products (CSV)",
+                data=df_all.to_csv(index=False).encode("utf-8"),
+                file_name=f"products_all_{date.today().isoformat()}.csv",
+                mime="text/csv",
+                disabled=df_all.empty,
+                use_container_width=True,
+            )
 
     with tab_add:
-        st.subheader("Add a New Product")
+        render_section_header("Add a New Product", "Create a new retail SKU with pricing, supplier, and alert thresholds")
         with st.form("add_product_form", clear_on_submit=True):
             c1, c2 = st.columns(2)
             name = c1.text_input("Product Name *", placeholder="e.g., Organic Honey 500g")
@@ -162,7 +225,7 @@ def render_inventory_page() -> None:
                     st.error(str(exc))
 
     with tab_edit:
-        st.subheader("Edit Existing Product")
+        render_section_header("Edit Existing Product", "Update pricing, inventory counts, supplier details, or expiry dates")
         if not all_products:
             st.info("No products available to edit.")
         else:
@@ -246,34 +309,35 @@ def render_inventory_page() -> None:
                         st.error(str(exc))
 
     with tab_delete:
-        st.subheader("Delete Product")
+        render_section_header("Delete Product", "Remove discontinued SKUs while keeping historical sales reports intact")
         if not all_products:
             st.info("No products available to delete.")
         else:
-            product_map = {p.id: p for p in all_products}
-            del_id = st.selectbox(
-                "Select Product to Delete",
-                options=[p.id for p in all_products],
-                format_func=lambda pid: (
-                    f"#{pid} — {product_map[pid].name} | Stock: {product_map[pid].quantity} | "
-                    f"Supplier: {product_map[pid].supplier}"
-                ),
-                key="delete_product_selector",
-            )
-            target = product_map[del_id]
-            st.warning(
-                f"You are about to delete **{target.name}** (Category: {target.category}, "
-                f"Current Stock: {target.quantity}). Past sales records for this item will remain "
-                "preserved in financial reports."
-            )
-            confirm_del = st.checkbox(
-                f"Confirm permanent deletion of '{target.name}'",
-                key=f"confirm_delete_{del_id}",
-            )
-            if st.button("Delete Selected Product", type="primary", disabled=not confirm_del):
-                try:
-                    delete_product(del_id)
-                    st.session_state["inventory_flash_success"] = f"Deleted product '{target.name}'."
-                    st.rerun()
-                except InventoryAppError as exc:
-                    st.error(str(exc))
+            with st.container(border=True):
+                product_map = {p.id: p for p in all_products}
+                del_id = st.selectbox(
+                    "Select Product to Delete",
+                    options=[p.id for p in all_products],
+                    format_func=lambda pid: (
+                        f"#{pid} — {product_map[pid].name} | Stock: {product_map[pid].quantity} | "
+                        f"Supplier: {product_map[pid].supplier}"
+                    ),
+                    key="delete_product_selector",
+                )
+                target = product_map[del_id]
+                st.warning(
+                    f"You are about to permanently delete **{target.name}** (Category: {target.category}, "
+                    f"Current Stock: {target.quantity}). Past sales records for this item will remain "
+                    "preserved in financial reports."
+                )
+                confirm_del = st.checkbox(
+                    f"Confirm permanent deletion of '{target.name}'",
+                    key=f"confirm_delete_{del_id}",
+                )
+                if st.button("Delete Selected Product", type="primary", disabled=not confirm_del):
+                    try:
+                        delete_product(del_id)
+                        st.session_state["inventory_flash_success"] = f"Deleted product '{target.name}'."
+                        st.rerun()
+                    except InventoryAppError as exc:
+                        st.error(str(exc))
